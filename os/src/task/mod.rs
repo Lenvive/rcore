@@ -15,11 +15,11 @@ mod switch;
 mod task;
 
 use crate::config::MAX_APP_NUM;
-use crate::loader::{get_num_app, init_app_cx};
+use crate::loader::{ get_num_app, init_app_cx };
 use crate::sync::UPSafeCell;
 use lazy_static::*;
 use switch::__switch;
-pub use task::{TaskControlBlock, TaskStatus};
+pub use task::{ TaskControlBlock, TaskStatus };
 
 pub use context::TaskContext;
 
@@ -45,16 +45,20 @@ pub struct TaskManagerInner {
     tasks: [TaskControlBlock; MAX_APP_NUM],
     /// id of current `Running` task
     current_task: usize,
+    syscall_count: [[usize; 512]; MAX_APP_NUM],
 }
 
 lazy_static! {
     /// Global variable: TASK_MANAGER
     pub static ref TASK_MANAGER: TaskManager = {
         let num_app = get_num_app();
-        let mut tasks = [TaskControlBlock {
-            task_cx: TaskContext::zero_init(),
-            task_status: TaskStatus::UnInit,
-        }; MAX_APP_NUM];
+        let mut tasks = [
+            TaskControlBlock {
+                task_cx: TaskContext::zero_init(),
+                task_status: TaskStatus::UnInit,
+            };
+            MAX_APP_NUM
+        ];
         for (i, task) in tasks.iter_mut().enumerate() {
             task.task_cx = TaskContext::goto_restore(init_app_cx(i));
             task.task_status = TaskStatus::Ready;
@@ -65,6 +69,7 @@ lazy_static! {
                 UPSafeCell::new(TaskManagerInner {
                     tasks,
                     current_task: 0,
+                    syscall_count: [[0; 512]; MAX_APP_NUM],
                 })
             },
         }
@@ -135,6 +140,23 @@ impl TaskManager {
             panic!("All applications completed!");
         }
     }
+
+    fn trace_get_syscall_count(&self, syscall_num: u16) -> usize {
+        assert!((syscall_num as usize) < 512, "syscall_num {} is too large", syscall_num);
+        let inner = self.inner.exclusive_access();
+        let current = inner.current_task;
+        let cnt = inner.syscall_count[current][syscall_num as usize];
+        drop(inner);
+        cnt
+    }
+
+    fn trace_syscall_count_add(&self, syscall_num: u16) {
+        assert!((syscall_num as usize) < 512, "syscall_num {} is too large", syscall_num);
+        let mut inner = self.inner.exclusive_access();
+        let current = inner.current_task;
+        inner.syscall_count[current][syscall_num as usize] += 1;
+        drop(inner);
+    }
 }
 
 /// Run the first task in task list.
@@ -156,6 +178,16 @@ fn mark_current_suspended() {
 /// Change the status of current `Running` task into `Exited`.
 fn mark_current_exited() {
     TASK_MANAGER.mark_current_exited();
+}
+
+/// Count the number of syscall used times
+pub fn trace_get_syscall_count(syscall_num: u16) -> usize {
+    TASK_MANAGER.trace_get_syscall_count(syscall_num)
+}
+
+/// Add the number of the counting of syscall used
+pub fn trace_syscall_count_add(syscall_num: u16) {
+    TASK_MANAGER.trace_syscall_count_add(syscall_num);
 }
 
 /// Suspend the current 'Running' task and run the next task in task list.
