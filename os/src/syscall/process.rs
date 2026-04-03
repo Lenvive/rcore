@@ -33,11 +33,13 @@ pub fn sys_yield() -> isize {
 /// HINT: What if [`TimeVal`] is splitted by two pages ?
 pub fn sys_get_time(ts: *mut TimeVal, _tz: usize) -> isize {
     trace!("kernel: sys_get_time");
-    let buffers = translated_byte_buffer(
+    let Some(buffers) = translated_byte_buffer(
         current_user_token(),
         ts as *mut u8,
         core::mem::size_of::<TimeVal>()
-    );
+    ) else {
+        return -1;
+    };
     let sec = get_time_sec().to_ne_bytes();
     let usec = (get_time_us() % 1_000_000).to_ne_bytes();
 
