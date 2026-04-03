@@ -17,6 +17,12 @@ pub fn get_time() -> usize {
     time::read()
 }
 
+/// get current time in seconds
+#[allow(dead_code)]
+pub fn get_time_sec() -> usize {
+    time::read() / CLOCK_FREQ
+}
+
 /// get current time in milliseconds
 #[allow(dead_code)]
 pub fn get_time_ms() -> usize {

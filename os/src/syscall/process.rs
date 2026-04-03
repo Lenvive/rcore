@@ -1,5 +1,11 @@
 //! Process management syscalls
-use crate::task::{change_program_brk, exit_current_and_run_next, suspend_current_and_run_next};
+use crate::{
+    mm::translated_byte_buffer,
+    task::{
+        change_program_brk, current_user_token, exit_current_and_run_next, suspend_current_and_run_next
+    },
+    timer::{ get_time_sec, get_time_us },
+};
 
 #[repr(C)]
 #[derive(Debug)]
@@ -25,9 +31,27 @@ pub fn sys_yield() -> isize {
 /// YOUR JOB: get time with second and microsecond
 /// HINT: You might reimplement it with virtual memory management.
 /// HINT: What if [`TimeVal`] is splitted by two pages ?
-pub fn sys_get_time(_ts: *mut TimeVal, _tz: usize) -> isize {
+pub fn sys_get_time(ts: *mut TimeVal, _tz: usize) -> isize {
     trace!("kernel: sys_get_time");
-    -1
+    let buffers = translated_byte_buffer(
+        current_user_token(),
+        ts as *mut u8,
+        core::mem::size_of::<TimeVal>()
+    );
+    let sec = get_time_sec().to_ne_bytes();
+    let usec = (get_time_us() % 1_000_000).to_ne_bytes();
+
+    let mut bytes = [0u8; core::mem::size_of::<TimeVal>()];
+    bytes[..sec.len()].copy_from_slice(&sec);
+    bytes[sec.len()..sec.len() + usec.len()].copy_from_slice(&usec);
+
+    let mut offset = 0;
+    for buffer in buffers {
+        let end = offset + buffer.len();
+        buffer.copy_from_slice(&bytes);
+        offset = end;
+    }
+    0
 }
 
 /// TODO: Finish sys_trace to pass testcases
