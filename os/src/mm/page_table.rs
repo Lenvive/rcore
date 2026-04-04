@@ -1,7 +1,7 @@
 //! Implementation of [`PageTableEntry`] and [`PageTable`].
 
-use crate::config::VIRTUAL_MEMORY_SIZE;
-use crate::mm::address::check_ptr_validsv39;
+use crate::config::{ PAGE_SIZE, VIRTUAL_MEMORY_SIZE };
+use crate::mm::check_ptr_validsv39;
 
 use super::{ frame_alloc, FrameTracker, PhysPageNum, StepByOne, VirtAddr, VirtPageNum };
 use alloc::vec;
@@ -160,36 +160,89 @@ impl PageTable {
     }
 }
 
-/// Translate&Copy a ptr[u8] array with LENGTH len to a mutable u8 Vec through page table
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+enum UserBufferAccess {
+    Read,
+    Write,
+}
+
+fn check_user_pte_access(pte: PageTableEntry, access: UserBufferAccess) -> bool {
+    if !pte.is_valid() {
+        return false;
+    }
+    let flags = pte.flags();
+    if !flags.contains(PTEFlags::U) {
+        return false;
+    }
+    match access {
+        UserBufferAccess::Read => flags.contains(PTEFlags::R),
+        UserBufferAccess::Write => flags.contains(PTEFlags::W),
+    }
+}
+
+fn translated_byte_buffer_inner(
+    token: usize,
+    ptr: usize,
+    len: usize,
+    access: UserBufferAccess
+) -> Option<Vec<&'static mut [u8]>> {
+    if ptr == 0 || !check_ptr_validsv39(ptr) || len > VIRTUAL_MEMORY_SIZE {
+        return None;
+    }
+    if len == 0 {
+        return Some(Vec::new());
+    }
+
+    let end = ptr.checked_add(len)?;
+    if !check_ptr_validsv39(end - 1) {
+        return None;
+    }
+
+    let page_table = PageTable::from_token(token);
+    let mut start = ptr;
+    let mut v = Vec::new();
+
+    while start < end {
+        let start_va = VirtAddr::from(start);
+        let mut vpn = start_va.floor();
+        let pte = page_table.translate(vpn)?;
+        if !check_user_pte_access(pte, access) {
+            return None;
+        }
+
+        let ppn = pte.ppn();
+        vpn.step();
+        let mut end_va: VirtAddr = vpn.into();
+        end_va = end_va.min(VirtAddr::from(end));
+
+        let l = start_va.page_offset();
+        let r = if end_va.page_offset() == 0 { PAGE_SIZE } else { end_va.page_offset() };
+        v.push(&mut ppn.get_bytes_array()[l..r]);
+        start = end_va.into();
+    }
+
+    Some(v)
+}
+
+/// Translate&Copy a ptr[u8] array with LENGTH len to a u8 Vec through page table for read access
 pub fn translated_byte_buffer(
     token: usize,
     ptr: *const u8,
     len: usize
+) -> Option<Vec<&'static [u8]>> {
+    translated_byte_buffer_inner(token, ptr as usize, len, UserBufferAccess::Read).map(|buffers| {
+        buffers
+            .into_iter()
+            .map(|s| &*s as &'static [u8])
+            .collect()
+    })
+}
+
+/// Translate&Copy a ptr[u8] array with LENGTH len to a mutable u8 Vec through page table for write access
+pub fn translated_byte_buffer_mut(
+    token: usize,
+    ptr: *const u8,
+    len: usize
 ) -> Option<Vec<&'static mut [u8]>> {
-    if
-        ptr.is_null() ||
-        !check_ptr_validsv39(ptr as usize) ||
-        len > VIRTUAL_MEMORY_SIZE
-    {
-        return None;
-    }
-    let mut start = ptr as usize;
-    let page_table = PageTable::from_token(token);
-    let end = start.checked_add(len)?;
-    let mut v = Vec::new();
-    while start < end {
-        let start_va = VirtAddr::from(start);
-        let mut vpn = start_va.floor();
-        let ppn = page_table.translate(vpn)?.ppn();
-        vpn.step();
-        let mut end_va: VirtAddr = vpn.into();
-        end_va = end_va.min(VirtAddr::from(end));
-        if end_va.page_offset() == 0 {
-            v.push(&mut ppn.get_bytes_array()[start_va.page_offset()..]);
-        } else {
-            v.push(&mut ppn.get_bytes_array()[start_va.page_offset()..end_va.page_offset()]);
-        }
-        start = end_va.into();
-    }
-    Some(v)
+    translated_byte_buffer_inner(token, ptr as usize, len, UserBufferAccess::Write)
 }

@@ -1,6 +1,6 @@
 //! File and filesystem-related syscalls
 
-use crate::mm::translated_byte_buffer;
+use crate::mm::{ translated_byte_buffer_mut };
 use crate::task::current_user_token;
 
 const FD_STDOUT: usize = 1;
@@ -10,7 +10,7 @@ pub fn sys_write(fd: usize, buf: *const u8, len: usize) -> isize {
     trace!("kernel: sys_write");
     match fd {
         FD_STDOUT => {
-            let Some(buffers) = translated_byte_buffer(current_user_token(), buf, len) else {
+            let Some(buffers) = translated_byte_buffer_mut(current_user_token(), buf, len) else {
                 return -1;
             };
             for buffer in buffers {

@@ -22,6 +22,7 @@ use alloc::{ vec::Vec, vec };
 use lazy_static::*;
 use switch::__switch;
 pub use task::{ TaskControlBlock, TaskStatus };
+use crate::mm::{ MapPermission};
 
 pub use context::TaskContext;
 
@@ -171,6 +172,20 @@ impl TaskManager {
         let current = inner.current_task;
         inner.syscall_counts[current][syscall_id] += 1;
     }
+
+    /// map the area with data from new_data, and the start of new_data is aligned with start
+    pub fn mmap_current(&self, start: usize, len: usize, permission: MapPermission) -> bool {
+        let mut inner = self.inner.exclusive_access();
+        let current = inner.current_task;
+        inner.tasks[current].mmap(start, len, permission)
+    }
+
+    /// unmap the area, and return true if successful, otherwise return false
+    pub fn munmap_current(&self, start: usize, len: usize) -> bool {
+        let mut inner = self.inner.exclusive_access();
+        let current = inner.current_task;
+        inner.tasks[current].munmap(start, len)
+    }
 }
 
 /// Run the first task in task list.
@@ -229,4 +244,14 @@ pub fn get_current_syscall_count(syscall_id: usize) -> usize {
 /// Increment the syscall count of current 'Running' task for a specific syscall.
 pub fn inc_current_syscall_count(syscall_id: usize) {
     TASK_MANAGER.inc_current_syscall_count(syscall_id);
+}
+
+/// map the area with data from new_data, and the start of new_data is aligned with start
+pub fn mmap_current(start: usize, len: usize, permission: MapPermission) -> bool {
+    TASK_MANAGER.mmap_current(start, len, permission)
+}
+
+/// unmap the area, and return true if successful, otherwise return false
+pub fn munmap_current(start: usize, len: usize) -> bool {
+    TASK_MANAGER.munmap_current(start, len)
 }

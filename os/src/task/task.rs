@@ -2,9 +2,14 @@
 use super::TaskContext;
 use crate::config::TRAP_CONTEXT_BASE;
 use crate::mm::{
-    kernel_stack_position, MapPermission, MemorySet, PhysPageNum, VirtAddr, KERNEL_SPACE,
+    kernel_stack_position,
+    MapPermission,
+    MemorySet,
+    PhysPageNum,
+    VirtAddr,
+    KERNEL_SPACE,
 };
-use crate::trap::{trap_handler, TrapContext};
+use crate::trap::{ trap_handler, TrapContext };
 
 /// The task control block (TCB) of a task.
 pub struct TaskControlBlock {
@@ -53,7 +58,7 @@ impl TaskControlBlock {
         KERNEL_SPACE.exclusive_access().insert_framed_area(
             kernel_stack_bottom.into(),
             kernel_stack_top.into(),
-            MapPermission::R | MapPermission::W,
+            MapPermission::R | MapPermission::W
         );
         let task_control_block = Self {
             task_status,
@@ -71,23 +76,21 @@ impl TaskControlBlock {
             user_sp,
             KERNEL_SPACE.exclusive_access().token(),
             kernel_stack_top,
-            trap_handler as usize,
+            trap_handler as usize
         );
         task_control_block
     }
     /// change the location of the program break. return None if failed.
     pub fn change_program_brk(&mut self, size: i32) -> Option<usize> {
         let old_break = self.program_brk;
-        let new_brk = self.program_brk as isize + size as isize;
-        if new_brk < self.heap_bottom as isize {
+        let new_brk = (self.program_brk as isize) + (size as isize);
+        if new_brk < (self.heap_bottom as isize) {
             return None;
         }
         let result = if size < 0 {
-            self.memory_set
-                .shrink_to(VirtAddr(self.heap_bottom), VirtAddr(new_brk as usize))
+            self.memory_set.shrink_to(VirtAddr(self.heap_bottom), VirtAddr(new_brk as usize))
         } else {
-            self.memory_set
-                .append_to(VirtAddr(self.heap_bottom), VirtAddr(new_brk as usize))
+            self.memory_set.append_to(VirtAddr(self.heap_bottom), VirtAddr(new_brk as usize))
         };
         if result {
             self.program_brk = new_brk as usize;
@@ -95,6 +98,16 @@ impl TaskControlBlock {
         } else {
             None
         }
+    }
+
+    /// wrap the mmap function of memory_set, and return true if successful, otherwise return false
+    pub fn mmap(&mut self, start: usize, len: usize, permission: MapPermission) -> bool {
+        self.memory_set.mmap(VirtAddr(start), len, permission)
+    }
+
+    /// wrap the munmap function of memory_set, and return true if successful, otherwise return false
+    pub fn munmap(&mut self, start: usize, len: usize) -> bool {
+        self.memory_set.munmap(VirtAddr(start), len)
     }
 }
 
