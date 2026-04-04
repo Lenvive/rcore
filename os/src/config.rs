@@ -23,5 +23,5 @@ pub const TRAP_CONTEXT_BASE: usize = TRAMPOLINE - PAGE_SIZE;
 pub const CLOCK_FREQ: usize = 12500000;
 /// the physical memory end
 pub const MEMORY_END: usize = 0x88000000;
-/// the max virtual memory addr
-pub const VIRTUAL_MEMORY_MAX: usize = 1 << 39 - 1;
+/// the max virtual memory size
+pub const VIRTUAL_MEMORY_SIZE: usize = 1 << 39 - 1;

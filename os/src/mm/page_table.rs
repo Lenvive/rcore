@@ -1,6 +1,7 @@
 //! Implementation of [`PageTableEntry`] and [`PageTable`].
 
-use crate::config::VIRTUAL_MEMORY_MAX;
+use crate::config::VIRTUAL_MEMORY_SIZE;
+use crate::mm::address::check_ptr_validsv39;
 
 use super::{ frame_alloc, FrameTracker, PhysPageNum, StepByOne, VirtAddr, VirtPageNum };
 use alloc::vec;
@@ -167,16 +168,14 @@ pub fn translated_byte_buffer(
 ) -> Option<Vec<&'static mut [u8]>> {
     if
         ptr.is_null() ||
-        (ptr as usize) > VIRTUAL_MEMORY_MAX ||
-        len > VIRTUAL_MEMORY_MAX ||
-        (ptr as usize) + len > VIRTUAL_MEMORY_MAX
+        !check_ptr_validsv39(ptr as usize) ||
+        len > VIRTUAL_MEMORY_SIZE
     {
         return None;
     }
-
     let mut start = ptr as usize;
     let page_table = PageTable::from_token(token);
-    let end = start + len;
+    let end = start.checked_add(len)?;
     let mut v = Vec::new();
     while start < end {
         let start_va = VirtAddr::from(start);
