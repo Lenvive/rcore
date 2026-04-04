@@ -1,5 +1,7 @@
 //! Implementation of [`PageTableEntry`] and [`PageTable`].
 
+use crate::config::VIRTUAL_MEMORY_MAX;
+
 use super::{ frame_alloc, FrameTracker, PhysPageNum, StepByOne, VirtAddr, VirtPageNum };
 use alloc::vec;
 use alloc::vec::Vec;
@@ -122,12 +124,12 @@ impl PageTable {
         let mut result: Option<&mut PageTableEntry> = None;
         for (i, idx) in idxs.iter().enumerate() {
             let pte = &mut ppn.get_pte_array()[*idx];
+            if !pte.is_valid() {
+                return None;
+            }
             if i == 2 {
                 result = Some(pte);
                 break;
-            }
-            if !pte.is_valid() {
-                return None;
             }
             ppn = pte.ppn();
         }
@@ -163,8 +165,17 @@ pub fn translated_byte_buffer(
     ptr: *const u8,
     len: usize
 ) -> Option<Vec<&'static mut [u8]>> {
-    let page_table = PageTable::from_token(token);
+    if
+        ptr.is_null() ||
+        (ptr as usize) > VIRTUAL_MEMORY_MAX ||
+        len > VIRTUAL_MEMORY_MAX ||
+        (ptr as usize) + len > VIRTUAL_MEMORY_MAX
+    {
+        return None;
+    }
+
     let mut start = ptr as usize;
+    let page_table = PageTable::from_token(token);
     let end = start + len;
     let mut v = Vec::new();
     while start < end {
