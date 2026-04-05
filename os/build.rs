@@ -1,7 +1,7 @@
 //! Building applications linker
 
-use std::fs::{read_dir, File};
-use std::io::{Result, Write};
+use std::fs::{ read_dir, File };
+use std::io::{ Result, Write };
 
 fn main() {
     println!("cargo:rerun-if-changed=../user/src/");
@@ -41,12 +41,9 @@ _num_app:
     }
     writeln!(f, r#"    .quad app_{}_end"#, apps.len() - 1)?;
 
-    writeln!(
-        f,
-        r#"
+    writeln!(f, r#"
     .global _app_names
-_app_names:"#
-    )?;
+_app_names:"#)?;
     for app in apps.iter() {
         writeln!(f, r#"    .string "{}""#, app)?;
     }
@@ -63,7 +60,9 @@ _app_names:"#
 app_{0}_start:
     .incbin "{2}{1}.elf"
 app_{0}_end:"#,
-            idx, app, TARGET_PATH
+            idx,
+            app,
+            TARGET_PATH
         )?;
     }
     Ok(())

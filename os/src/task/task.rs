@@ -1,11 +1,11 @@
 //! Types related to task management & Functions for completely changing TCB
 use super::TaskContext;
-use super::{kstack_alloc, pid_alloc, KernelStack, PidHandle};
+use super::{ kstack_alloc, pid_alloc, KernelStack, PidHandle };
 use crate::config::TRAP_CONTEXT_BASE;
-use crate::mm::{MemorySet, PhysPageNum, VirtAddr, KERNEL_SPACE};
+use crate::mm::{ MemorySet, PhysPageNum, VirtAddr, KERNEL_SPACE };
 use crate::sync::UPSafeCell;
-use crate::trap::{trap_handler, TrapContext};
-use alloc::sync::{Arc, Weak};
+use crate::trap::{ trap_handler, TrapContext };
+use alloc::sync::{ Arc, Weak };
 use alloc::vec::Vec;
 use core::cell::RefMut;
 
@@ -128,7 +128,7 @@ impl TaskControlBlock {
             user_sp,
             KERNEL_SPACE.exclusive_access().token(),
             kernel_stack_top,
-            trap_handler as usize,
+            trap_handler as usize
         );
         task_control_block
     }
@@ -157,7 +157,7 @@ impl TaskControlBlock {
             user_sp,
             KERNEL_SPACE.exclusive_access().token(),
             self.kernel_stack.get_top(),
-            trap_handler as usize,
+            trap_handler as usize
         );
         // **** release inner automatically
     }
@@ -216,18 +216,14 @@ impl TaskControlBlock {
         let mut inner = self.inner_exclusive_access();
         let heap_bottom = inner.heap_bottom;
         let old_break = inner.program_brk;
-        let new_brk = inner.program_brk as isize + size as isize;
-        if new_brk < heap_bottom as isize {
+        let new_brk = (inner.program_brk as isize) + (size as isize);
+        if new_brk < (heap_bottom as isize) {
             return None;
         }
         let result = if size < 0 {
-            inner
-                .memory_set
-                .shrink_to(VirtAddr(heap_bottom), VirtAddr(new_brk as usize))
+            inner.memory_set.shrink_to(VirtAddr(heap_bottom), VirtAddr(new_brk as usize))
         } else {
-            inner
-                .memory_set
-                .append_to(VirtAddr(heap_bottom), VirtAddr(new_brk as usize))
+            inner.memory_set.append_to(VirtAddr(heap_bottom), VirtAddr(new_brk as usize))
         };
         if result {
             inner.program_brk = new_brk as usize;

@@ -1,5 +1,5 @@
 //! Implementation of [`TrapContext`]
-use riscv::register::sstatus::{self, Sstatus, SPP};
+use riscv::register::sstatus::{ self, Sstatus, SPP };
 
 #[repr(C)]
 #[derive(Debug)]
@@ -30,7 +30,7 @@ impl TrapContext {
         sp: usize,
         kernel_satp: usize,
         kernel_sp: usize,
-        trap_handler: usize,
+        trap_handler: usize
     ) -> Self {
         let mut sstatus = sstatus::read();
         // set CPU privilege to User after trapping back
@@ -38,9 +38,9 @@ impl TrapContext {
         let mut cx = Self {
             x: [0; 32],
             sstatus,
-            sepc: entry,  // entry point of app
-            kernel_satp,  // addr of page table
-            kernel_sp,    // kernel stack
+            sepc: entry, // entry point of app
+            kernel_satp, // addr of page table
+            kernel_sp, // kernel stack
             trap_handler, // addr of trap_handler function
         };
         cx.set_sp(sp); // app's user stack pointer

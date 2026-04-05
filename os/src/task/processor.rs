@@ -5,8 +5,8 @@
 //! and the replacement and transfer of control flow of different applications are executed.
 
 use super::__switch;
-use super::{fetch_task, TaskStatus};
-use super::{TaskContext, TaskControlBlock};
+use super::{ fetch_task, TaskStatus };
+use super::{ TaskContext, TaskControlBlock };
 use crate::sync::UPSafeCell;
 use crate::trap::TrapContext;
 use alloc::sync::Arc;
@@ -94,10 +94,7 @@ pub fn current_user_token() -> usize {
 
 ///Get the mutable reference to trap context of current task
 pub fn current_trap_cx() -> &'static mut TrapContext {
-    current_task()
-        .unwrap()
-        .inner_exclusive_access()
-        .get_trap_cx()
+    current_task().unwrap().inner_exclusive_access().get_trap_cx()
 }
 
 ///Return to idle control flow for new scheduling

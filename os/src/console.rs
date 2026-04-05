@@ -1,6 +1,6 @@
 //! SBI console driver, for text output
 use crate::sbi::console_putchar;
-use core::fmt::{self, Write};
+use core::fmt::{ self, Write };
 
 struct Stdout;
 
@@ -20,15 +20,25 @@ pub fn print(args: fmt::Arguments) {
 /// Print! to the host console using the format string and arguments.
 #[macro_export]
 macro_rules! print {
-    ($fmt: literal $(, $($arg: tt)+)?) => {
+    (
+        $fmt:literal $(
+            ,
+            $($arg:tt)+
+        )?
+    ) => {
         $crate::console::print(format_args!($fmt $(, $($arg)+)?))
-    }
+    };
 }
 
 /// Println! to the host console using the format string and arguments.
 #[macro_export]
 macro_rules! println {
-    ($fmt: literal $(, $($arg: tt)+)?) => {
+    (
+        $fmt:literal $(
+            ,
+            $($arg:tt)+
+        )?
+    ) => {
         $crate::console::print(format_args!(concat!($fmt, "\n") $(, $($arg)+)?))
-    }
+    };
 }
