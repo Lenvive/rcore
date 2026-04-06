@@ -4,6 +4,7 @@ use super::{ kstack_alloc, pid_alloc, KernelStack, PidHandle };
 use crate::config::TRAP_CONTEXT_BASE;
 use crate::mm::{ KERNEL_SPACE, MapPermission, MemorySet, PhysPageNum, VirtAddr };
 use crate::sync::UPSafeCell;
+use crate::task::{Stride, TaskManager};
 use crate::trap::{ trap_handler, TrapContext };
 use alloc::sync::{ Arc, Weak };
 use alloc::vec::Vec;
@@ -68,6 +69,15 @@ pub struct TaskControlBlockInner {
 
     /// Program break
     pub program_brk: usize,
+
+    // ---- stride scheduling
+    pub priority: u64,
+
+    pub stride: Stride,
+
+    /// pass = BigStride / Priority
+    pub pass: u64,
+    // ---- stride scheduling
 }
 
 impl TaskControlBlockInner {
@@ -118,6 +128,9 @@ impl TaskControlBlock {
                     exit_code: 0,
                     heap_bottom: user_sp,
                     program_brk: user_sp,
+                    priority: TaskManager::default_priority(),
+                    stride: Stride::new(0),
+                    pass: TaskManager::calc_pass(TaskManager::default_priority()),
                 })
             },
         };
@@ -191,6 +204,9 @@ impl TaskControlBlock {
                     exit_code: 0,
                     heap_bottom: parent_inner.heap_bottom,
                     program_brk: parent_inner.program_brk,
+                    priority: TaskManager::default_priority(),
+                    stride: Stride::new(0),
+                    pass: TaskManager::calc_pass(TaskManager::default_priority()),
                 })
             },
         });
@@ -237,6 +253,9 @@ impl TaskControlBlock {
                     exit_code: 0,
                     heap_bottom: user_sp,
                     program_brk: user_sp,
+                    priority: TaskManager::default_priority(),
+                    stride: Stride::new(0),
+                    pass: TaskManager::calc_pass(TaskManager::default_priority()),
                 })
             },
         });

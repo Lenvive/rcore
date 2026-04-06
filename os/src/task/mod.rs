@@ -24,13 +24,12 @@ mod task;
 use crate::loader::get_app_data_by_name;
 use alloc::sync::Arc;
 use lazy_static::*;
-pub use manager::{ fetch_task, TaskManager };
+pub use manager::{ fetch_task, TaskManager, time_interrupt, add_task, Stride };
 use switch::__switch;
 pub use task::{ TaskControlBlock, TaskStatus };
 
 pub use context::TaskContext;
 pub use id::{ kstack_alloc, pid_alloc, KernelStack, PidHandle };
-pub use manager::add_task;
 pub use processor::{
     current_task,
     current_trap_cx,
