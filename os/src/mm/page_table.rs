@@ -1,5 +1,7 @@
 //! Implementation of [`PageTableEntry`] and [`PageTable`].
-use super::{ frame_alloc, FrameTracker, PhysAddr, PhysPageNum, StepByOne, VirtAddr, VirtPageNum };
+use crate::config::{ PAGE_SIZE, VIRTUAL_MEMORY_SIZE };
+
+use super::{ check_ptr_validsv39, frame_alloc, FrameTracker, PhysAddr, PhysPageNum, StepByOne, VirtAddr, VirtPageNum };
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -108,18 +110,20 @@ impl PageTable {
         result
     }
     /// Find PageTableEntry by VirtPageNum
+    /// ## Note
+    /// If the page table entry is not valid during the search, return None directly without continuing to search the lower level page table entries.
     fn find_pte(&self, vpn: VirtPageNum) -> Option<&mut PageTableEntry> {
         let idxs = vpn.indexes();
         let mut ppn = self.root_ppn;
         let mut result: Option<&mut PageTableEntry> = None;
         for (i, idx) in idxs.iter().enumerate() {
             let pte = &mut ppn.get_pte_array()[*idx];
+            if !pte.is_valid() {
+                return None;
+            }
             if i == 2 {
                 result = Some(pte);
                 break;
-            }
-            if !pte.is_valid() {
-                return None;
             }
             ppn = pte.ppn();
         }
@@ -160,50 +164,194 @@ impl PageTable {
     }
 }
 
-/// Translate&Copy a ptr[u8] array with LENGTH len to a mutable u8 Vec through page table
-pub fn translated_byte_buffer(token: usize, ptr: *const u8, len: usize) -> Vec<&'static mut [u8]> {
-    let page_table = PageTable::from_token(token);
-    let mut start = ptr as usize;
-    let end = start + len;
-    let mut v = Vec::new();
-    while start < end {
-        let start_va = VirtAddr::from(start);
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+enum UserBufferAccess {
+    Read,
+    Write,
+}
+
+fn check_user_pte_access(pte: PageTableEntry, access: UserBufferAccess) -> bool {
+    if !pte.is_valid() {
+        return false;
+    }
+    let flags = pte.flags();
+    if !flags.contains(PTEFlags::U) {
+        return false;
+    }
+    match access {
+        UserBufferAccess::Read => flags.contains(PTEFlags::R),
+        UserBufferAccess::Write => flags.contains(PTEFlags::W),
+    }
+}
+
+fn validate_user_range(ptr: usize, len: usize) -> Option<(usize, usize)> {
+    if ptr == 0 || !check_ptr_validsv39(ptr) || len > VIRTUAL_MEMORY_SIZE {
+        return None;
+    }
+    if len == 0 {
+        return Some((ptr, ptr));
+    }
+
+    let end = ptr.checked_add(len)?;
+    if !check_ptr_validsv39(end - 1) {
+        return None;
+    }
+    Some((ptr, end))
+}
+
+fn for_each_user_page_chunk<F>(
+    page_table: &PageTable,
+    start: usize,
+    end: usize,
+    access: UserBufferAccess,
+    mut f: F
+) -> Option<()>
+where
+    F: FnMut(&'static mut [u8]) -> Option<()>,
+{
+    let mut current = start;
+    while current < end {
+        let start_va = VirtAddr::from(current);
         let mut vpn = start_va.floor();
-        let ppn = page_table.translate(vpn).unwrap().ppn();
+        let pte = page_table.translate(vpn)?;
+        if !check_user_pte_access(pte, access) {
+            return None;
+        }
+
+        let ppn = pte.ppn();
         vpn.step();
         let mut end_va: VirtAddr = vpn.into();
         end_va = end_va.min(VirtAddr::from(end));
-        if end_va.page_offset() == 0 {
-            v.push(&mut ppn.get_bytes_array()[start_va.page_offset()..]);
-        } else {
-            v.push(&mut ppn.get_bytes_array()[start_va.page_offset()..end_va.page_offset()]);
-        }
-        start = end_va.into();
+
+        let l = start_va.page_offset();
+        let r = if end_va.page_offset() == 0 { PAGE_SIZE } else { end_va.page_offset() };
+        f(&mut ppn.get_bytes_array()[l..r])?;
+        current = end_va.into();
     }
-    v
+    Some(())
+}
+
+fn translated_byte_buffer_inner(
+    token: usize,
+    ptr: usize,
+    len: usize,
+    access: UserBufferAccess
+) -> Option<Vec<&'static mut [u8]>> {
+    let (start, end) = validate_user_range(ptr, len)?;
+    if start == end {
+        return Some(Vec::new());
+    }
+
+    let page_table = PageTable::from_token(token);
+    let mut v = Vec::new();
+
+    for_each_user_page_chunk(&page_table, start, end, access, |chunk| {
+        v.push(chunk);
+        Some(())
+    })?;
+
+    Some(v)
+}
+
+/// Translate&Copy a ptr[u8] array with LENGTH len to a u8 Vec through page table for read access
+pub fn translated_byte_buffer(
+    token: usize,
+    ptr: *const u8,
+    len: usize
+) -> Option<Vec<&'static [u8]>> {
+    translated_byte_buffer_inner(token, ptr as usize, len, UserBufferAccess::Read).map(|buffers| {
+        buffers
+            .into_iter()
+            .map(|s| &*s as &'static [u8])
+            .collect()
+    })
+}
+
+/// Translate&Copy a ptr[u8] array with LENGTH len to a mutable u8 Vec through page table for write access
+pub fn translated_byte_buffer_mut(
+    token: usize,
+    ptr: *const u8,
+    len: usize
+) -> Option<Vec<&'static mut [u8]>> {
+    translated_byte_buffer_inner(token, ptr as usize, len, UserBufferAccess::Write)
 }
 
 /// Translate&Copy a ptr[u8] array end with `\0` to a `String` Vec through page table
-pub fn translated_str(token: usize, ptr: *const u8) -> String {
+pub fn translated_str(token: usize, ptr: *const u8) -> Option<String> {
+    let mut start = ptr as usize;
+    if validate_user_range(start, 1).is_none() {
+        return None;
+    }
+
     let page_table = PageTable::from_token(token);
     let mut string = String::new();
-    let mut va = ptr as usize;
+    let mut scanned = 0usize;
+
     loop {
-        let ch: u8 = *page_table.translate_va(VirtAddr::from(va)).unwrap().get_mut();
-        if ch == 0 {
-            break;
+        if scanned >= VIRTUAL_MEMORY_SIZE {
+            return None;
+        }
+
+        let start_va = VirtAddr::from(start);
+        let mut vpn = start_va.floor();
+        let pte = page_table.translate(vpn)?;
+        if !check_user_pte_access(pte, UserBufferAccess::Read) {
+            return None;
+        }
+
+        let ppn = pte.ppn();
+        vpn.step();
+        let next_page_va: VirtAddr = vpn.into();
+        let mut chunk = &ppn.get_bytes_array()[start_va.page_offset()..];
+
+        let remain = VIRTUAL_MEMORY_SIZE - scanned;
+        if chunk.len() > remain {
+            chunk = &chunk[..remain];
+        }
+
+        if let Some(pos) = chunk.iter().position(|&b| b == 0) {
+            for &b in &chunk[..pos] {
+                string.push(b as char);
+            }
+            return Some(string);
         } else {
-            string.push(ch as char);
-            va += 1;
+            for &b in chunk {
+                string.push(b as char);
+            }
+            scanned = scanned.checked_add(chunk.len())?;
+            start = next_page_va.into();
+            if !check_ptr_validsv39(start) {
+                return None;
+            }
         }
     }
-    string
 }
+
 /// Translate a ptr[u8] array through page table and return a mutable reference of T
-pub fn translated_refmut<T>(token: usize, ptr: *mut T) -> &'static mut T {
+pub fn translated_refmut<T>(token: usize, ptr: *mut T) -> Option<&'static mut T> {
     //trace!("into translated_refmut!");
-    let page_table = PageTable::from_token(token);
     let va = ptr as usize;
+    if va % core::mem::align_of::<T>() != 0 {
+        return None;
+    }
+
+    let size = core::mem::size_of::<T>();
+    let (start, end) = validate_user_range(va, size.max(1))?;
+    let page_table = PageTable::from_token(token);
+
+    if end > start {
+        let start_vpn = VirtAddr::from(start).floor();
+        let end_vpn = VirtAddr::from(end - 1).floor();
+        if start_vpn != end_vpn {
+            return None;
+        }
+    }
+
+    let pte = page_table.translate(VirtAddr::from(start).floor())?;
+    if !check_user_pte_access(pte, UserBufferAccess::Write) {
+        return None;
+    }
+
     //trace!("translated_refmut: before translate_va");
-    page_table.translate_va(VirtAddr::from(va)).unwrap().get_mut()
+    Some(page_table.translate_va(VirtAddr::from(start))?.get_mut())
 }

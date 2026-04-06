@@ -3,7 +3,7 @@ use alloc::sync::Arc;
 
 use crate::{
     loader::get_app_data_by_name,
-    mm::{ translated_refmut, translated_str },
+    mm::{ translated_byte_buffer_mut, translated_refmut, translated_str },
     task::{
         add_task,
         current_task,
@@ -11,6 +11,7 @@ use crate::{
         exit_current_and_run_next,
         suspend_current_and_run_next,
     },
+    timer::{ get_time_sec, get_time_us },
 };
 
 #[repr(C)]
@@ -57,7 +58,9 @@ pub fn sys_fork() -> isize {
 pub fn sys_exec(path: *const u8) -> isize {
     trace!("kernel:pid[{}] sys_exec", current_task().unwrap().pid.0);
     let token = current_user_token();
-    let path = translated_str(token, path);
+    let Some(path) = translated_str(token, path) else {
+        return -1;
+    };
     if let Some(data) = get_app_data_by_name(path.as_str()) {
         let task = current_task().unwrap();
         task.exec(data);
@@ -96,7 +99,10 @@ pub fn sys_waitpid(pid: isize, exit_code_ptr: *mut i32) -> isize {
         // ++++ temporarily access child PCB exclusively
         let exit_code = child.inner_exclusive_access().exit_code;
         // ++++ release child PCB
-        *translated_refmut(inner.memory_set.token(), exit_code_ptr) = exit_code;
+        let Some(exit_code_ref) = translated_refmut(inner.memory_set.token(), exit_code_ptr) else {
+            return -1;
+        };
+        *exit_code_ref = exit_code;
         found_pid as isize
     } else {
         -2
@@ -107,9 +113,29 @@ pub fn sys_waitpid(pid: isize, exit_code_ptr: *mut i32) -> isize {
 /// YOUR JOB: get time with second and microsecond
 /// HINT: You might reimplement it with virtual memory management.
 /// HINT: What if [`TimeVal`] is splitted by two pages ?
-pub fn sys_get_time(_ts: *mut TimeVal, _tz: usize) -> isize {
+pub fn sys_get_time(ts: *mut TimeVal, _tz: usize) -> isize {
     trace!("kernel:pid[{}] sys_get_time NOT IMPLEMENTED", current_task().unwrap().pid.0);
-    -1
+    let Some(buffers) = translated_byte_buffer_mut(
+        current_user_token(),
+        ts as *mut u8,
+        core::mem::size_of::<TimeVal>()
+    ) else {
+        return -1;
+    };
+    let sec = get_time_sec().to_ne_bytes();
+    let usec = (get_time_us() % 1_000_000).to_ne_bytes();
+
+    let mut bytes = [0u8; core::mem::size_of::<TimeVal>()];
+    bytes[..sec.len()].copy_from_slice(&sec);
+    bytes[sec.len()..sec.len() + usec.len()].copy_from_slice(&usec);
+
+    let mut offset = 0;
+    for buffer in buffers {
+        let end = offset + buffer.len();
+        buffer.copy_from_slice(&bytes);
+        offset = end;
+    }
+    0
 }
 
 /// YOUR JOB: Implement mmap.
@@ -136,9 +162,22 @@ pub fn sys_sbrk(size: i32) -> isize {
 
 /// YOUR JOB: Implement spawn.
 /// HINT: fork + exec =/= spawn
-pub fn sys_spawn(_path: *const u8) -> isize {
+pub fn sys_spawn(path: *const u8) -> isize {
     trace!("kernel:pid[{}] sys_spawn NOT IMPLEMENTED", current_task().unwrap().pid.0);
-    -1
+    let token = current_user_token();
+    let Some(path) = translated_str(token, path) else {
+        return -1;
+    };
+    if let Some(data) = get_app_data_by_name(path.as_str()) {
+        let current_task = current_task().unwrap();
+        let new_task = current_task.spawn(data);
+        let new_pid = new_task.pid.0;
+        // add new task to scheduler
+        add_task(new_task);
+        new_pid as isize
+    } else {
+        -1
+    }
 }
 
 // YOUR JOB: Set task priority.

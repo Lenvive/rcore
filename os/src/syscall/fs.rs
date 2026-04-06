@@ -1,5 +1,5 @@
 //! File and filesystem-related syscalls
-use crate::mm::translated_byte_buffer;
+use crate::mm::{ translated_byte_buffer, translated_byte_buffer_mut };
 use crate::sbi::console_getchar;
 use crate::task::{ current_task, current_user_token, suspend_current_and_run_next };
 
@@ -11,7 +11,9 @@ pub fn sys_write(fd: usize, buf: *const u8, len: usize) -> isize {
     trace!("kernel:pid[{}] sys_write", current_task().unwrap().pid.0);
     match fd {
         FD_STDOUT => {
-            let buffers = translated_byte_buffer(current_user_token(), buf, len);
+            let Some(buffers) = translated_byte_buffer(current_user_token(), buf, len) else {
+                return -1;
+            };
             for buffer in buffers {
                 print!("{}", core::str::from_utf8(buffer).unwrap());
             }
@@ -39,7 +41,13 @@ pub fn sys_read(fd: usize, buf: *const u8, len: usize) -> isize {
                 }
             }
             let ch = c as u8;
-            let mut buffers = translated_byte_buffer(current_user_token(), buf, len);
+            let Some(mut buffers) = translated_byte_buffer_mut(
+                current_user_token(),
+                buf,
+                len
+            ) else {
+                return -1;
+            };
             unsafe {
                 buffers[0].as_mut_ptr().write_volatile(ch);
             }

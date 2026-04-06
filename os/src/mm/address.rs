@@ -8,6 +8,12 @@ const VA_WIDTH_SV39: usize = 39;
 const PPN_WIDTH_SV39: usize = PA_WIDTH_SV39 - PAGE_SIZE_BITS;
 const VPN_WIDTH_SV39: usize = VA_WIDTH_SV39 - PAGE_SIZE_BITS;
 
+/// check if the pointer is valid in SV39 virtual memory architecture
+pub fn check_ptr_validsv39(ptr: usize) -> bool {
+    // [63:39] must be same as bit 38
+    let sh = VA_WIDTH_SV39;
+    (ptr >> sh) == 0 || (ptr >> sh) == (1 << ((usize::BITS as usize) - sh)) - 1
+}
 /// physical address
 #[derive(Copy, Clone, Ord, PartialOrd, Eq, PartialEq)]
 pub struct PhysAddr(pub usize);
