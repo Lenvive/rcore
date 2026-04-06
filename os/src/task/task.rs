@@ -2,7 +2,7 @@
 use super::TaskContext;
 use super::{ kstack_alloc, pid_alloc, KernelStack, PidHandle };
 use crate::config::TRAP_CONTEXT_BASE;
-use crate::mm::{ MemorySet, PhysPageNum, VirtAddr, KERNEL_SPACE };
+use crate::mm::{ KERNEL_SPACE, MapPermission, MemorySet, PhysPageNum, VirtAddr };
 use crate::sync::UPSafeCell;
 use crate::trap::{ trap_handler, TrapContext };
 use alloc::sync::{ Arc, Weak };
@@ -283,6 +283,18 @@ impl TaskControlBlock {
         } else {
             None
         }
+    }
+
+    /// wrap the mmap function of memory_set, and return true if successful, otherwise return false
+    pub fn mmap(&self, start: usize, len: usize, permission: MapPermission) -> bool {
+        let mut inner = self.inner_exclusive_access();
+        inner.memory_set.mmap(VirtAddr(start), len, permission)
+    }
+
+    /// wrap the munmap function of memory_set, and return true if successful, otherwise return false
+    pub fn munmap(&self, start: usize, len: usize) -> bool {
+        let mut inner = self.inner_exclusive_access();
+        inner.memory_set.munmap(VirtAddr(start), len)
     }
 }
 
