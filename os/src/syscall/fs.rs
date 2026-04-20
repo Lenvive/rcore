@@ -1,7 +1,7 @@
 //! File and filesystem-related syscalls
 use alloc::vec;
 
-use crate::fs::{ OpenFlags, Stat, linkat_file, open_file };
+use crate::fs::{ OpenFlags, Stat, linkat_file, open_file, unlinkat_file };
 use crate::mm::{ UserBuffer, UserBufferMut, copy_to_user_parts, translated_byte_buffer, translated_byte_buffer_mut, translated_str };
 use crate::task::{ current_task, current_user_token };
 
@@ -138,6 +138,14 @@ pub fn sys_linkat(old_name: *const u8, new_name: *const u8) -> isize {
 
 /// YOUR JOB: Implement unlinkat.
 pub fn sys_unlinkat(_name: *const u8) -> isize {
-    trace!("kernel:pid[{}] sys_unlinkat NOT IMPLEMENTED", current_task().unwrap().pid.0);
-    -1
+    trace!("kernel:pid[{}] sys_unlinkat", current_task().unwrap().pid.0);
+    let token = current_user_token();
+    let Some(name) = translated_str(token, _name) else {
+        return -1;
+    };
+    if unlinkat_file(name.as_str()) {
+        0
+    } else {
+        -1
+    }
 }

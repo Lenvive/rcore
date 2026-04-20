@@ -133,6 +133,11 @@ pub fn linkat_file(old_name: &str, new_name: &str) -> Option<Arc<OSInode>> {
     })
 }
 
+/// Unlink a file
+pub fn unlinkat_file(name: &str) -> bool {
+    ROOT_INODE.unlinkat(name)
+}
+
 impl File for OSInode {
     fn readable(&self) -> bool {
         self.readable

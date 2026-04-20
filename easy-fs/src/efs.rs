@@ -2,7 +2,7 @@ use super::{
     block_cache_sync_all, get_block_cache, Bitmap, BlockDevice, DiskInode, DiskInodeType, Inode,
     SuperBlock,
 };
-use crate::BLOCK_SZ;
+use crate::{BLOCK_SZ, block_cache::unuse_block_cache};
 use alloc::sync::Arc;
 use spin::Mutex;
 ///An easy file system on block
@@ -147,5 +147,12 @@ impl EasyFileSystem {
             &self.block_device,
             (block_id - self.data_area_start_block) as usize,
         )
+    }
+    /// Deallocate an inode
+    /// # Safe
+    /// The caller must ensure that the inode is not used anymore, and all its data blocks have been deallocated.
+    pub fn dealloc_inode(&mut self, inode_id: u32) {
+        unuse_block_cache(self.get_disk_inode_pos(inode_id).0 as usize);
+        self.inode_bitmap.dealloc(&self.block_device, inode_id as usize);
     }
 }

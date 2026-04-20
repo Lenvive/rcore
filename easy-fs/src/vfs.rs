@@ -42,7 +42,8 @@ impl Inode {
             .modify(self.block_offset, f)
     }
     /// Find inode under a disk inode by name
-    fn find_inode_id(&self, name: &str, disk_inode: &DiskInode) -> Option<u32> {
+    /// Return the (inode id, dirent index) if found, or None if not found or not a directory
+    fn find_inode_id(&self, name: &str, disk_inode: &DiskInode) -> Option<(u32, usize)> {
         // assert it is a directory
         assert!(disk_inode.is_dir());
         let file_count = (disk_inode.size as usize) / DIRENT_SZ;
@@ -53,7 +54,7 @@ impl Inode {
                 DIRENT_SZ,
             );
             if dirent.name() == name {
-                return Some(dirent.inode_id() as u32);
+                return Some((dirent.inode_id() as u32, i));
             }
         }
         None
@@ -62,7 +63,7 @@ impl Inode {
     pub fn find(&self, name: &str) -> Option<Arc<Inode>> {
         let fs = self.fs.lock();
         self.read_disk_inode(|disk_inode| {
-            self.find_inode_id(name, disk_inode).map(|inode_id| {
+            self.find_inode_id(name, disk_inode).map(|(inode_id, _)| {
                 let (block_id, block_offset) = fs.get_disk_inode_pos(inode_id);
                 Arc::new(Self::new(
                     block_id,
@@ -158,7 +159,7 @@ impl Inode {
         }
         
         // increase nlink of old inode
-        let old_inode_id = old_inode_id.unwrap();
+        let old_inode_id = old_inode_id.unwrap().0;
         let (old_inode_block_id, old_inode_block_offset) = fs.get_disk_inode_pos(old_inode_id);
         get_block_cache(old_inode_block_id as usize, Arc::clone(&self.block_device))
             .lock()
@@ -190,6 +191,48 @@ impl Inode {
         )))
         // release efs lock automatically by compiler
     }
+    /// Unlink a file under current inode by name
+    pub fn unlinkat(&self, name: &str) -> bool {
+        let mut fs = self.fs.lock();
+        let op = |root_inode: &DiskInode| {
+            // assert it is a directory
+            assert!(root_inode.is_dir());
+            // has the file been created?
+            self.find_inode_id(name, root_inode)
+        };
+        let inode_id = self.read_disk_inode(op);
+        if inode_id.is_none() {
+            return false;
+        }
+        let (inode_id, inode_dirent_idx) = inode_id.unwrap();
+        // decrease nlink of the inode
+        let (inode_block_id, inode_block_offset) = fs.get_disk_inode_pos(inode_id);
+        let nlink = get_block_cache(inode_block_id as usize, Arc::clone(&self.block_device))
+            .lock()
+            .modify(inode_block_offset, |inode: &mut DiskInode| {
+                inode.nlink -= 1;
+                inode.nlink
+            });
+        if nlink == 0 {
+            // dealloc data blocks
+            let data_blocks_dealloc = get_block_cache(inode_block_id as usize, Arc::clone(&self.block_device))
+                .lock()
+                .modify(inode_block_offset, |inode: &mut DiskInode| {
+                    inode.clear_size(&self.block_device)
+                });
+            for data_block in data_blocks_dealloc.into_iter() {
+                fs.dealloc_data(data_block);
+            }
+            // dealloc inode block
+            fs.dealloc_inode(inode_id);
+        }
+        // remove dirent in the current inode
+        self.modify_disk_inode(|root_inode| {
+            root_inode.write_at(inode_dirent_idx * DIRENT_SZ, [0u8; DIRENT_SZ].as_ref(), &self.block_device);
+        });
+        true
+    }
+        
     /// List inodes under current inode
     pub fn ls(&self) -> Vec<String> {
         let _fs = self.fs.lock();

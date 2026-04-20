@@ -119,6 +119,13 @@ impl BlockCacheManager {
             block_cache
         }
     }
+
+    /// Unuse the block cache of the given block id, so that it can be substituted if necessary.
+    pub fn unuse_block_cache(&mut self, block_id: usize) {
+        if let Some(pos) = self.queue.iter().position(|pair| pair.0 == block_id) {
+            self.queue.remove(pos);
+        }
+    }
 }
 
 lazy_static! {
@@ -134,6 +141,10 @@ pub fn get_block_cache(
     BLOCK_CACHE_MANAGER
         .lock()
         .get_block_cache(block_id, block_device)
+}
+/// Unuse the block cache of the given block id, so that it can be substituted if necessary.
+pub fn unuse_block_cache(block_id: usize) {
+    BLOCK_CACHE_MANAGER.lock().unuse_block_cache(block_id);
 }
 /// Sync all block cache to block device
 pub fn block_cache_sync_all() {

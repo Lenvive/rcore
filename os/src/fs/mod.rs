@@ -48,5 +48,5 @@ bitflags! {
     }
 }
 
-pub use inode::{list_apps, open_file, linkat_file, OSInode, OpenFlags};
+pub use inode::{list_apps, open_file, linkat_file, unlinkat_file, OSInode, OpenFlags};
 pub use stdio::{Stdin, Stdout};
