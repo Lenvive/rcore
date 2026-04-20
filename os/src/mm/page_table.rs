@@ -14,6 +14,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use bitflags::*;
+use core::cmp::min;
 
 bitflags! {
     /// page table entry flags
@@ -279,6 +280,59 @@ pub fn translated_byte_buffer_mut(
     len: usize
 ) -> Option<Vec<&'static mut [u8]>> {
     translated_byte_buffer_inner(token, ptr as usize, len, UserBufferMutAccess::Write)
+}
+
+/// Translate&Copy a ptr[u8] array with LENGTH len to a mutable u8 Vec through page table for write access, and copy data to the buffer
+pub fn copy_to_user(token: usize, dst: *mut u8, src: &[u8]) -> Option<()> {
+    let mut buffers = translated_byte_buffer_mut(token, dst as *const u8, src.len())?;
+    let mut offset = 0usize;
+
+    for buffer in buffers.iter_mut() {
+        if offset >= src.len() {
+            break;
+        }
+        let n = min(buffer.len(), src.len() - offset);
+        buffer[..n].copy_from_slice(&src[offset..offset + n]);
+        offset += n;
+    }
+
+    if offset == src.len() { Some(()) } else { None }
+}
+
+/// Translate&Copy a ptr[u8] array with LENGTH len to a mutable u8 Vec through page table for write access, and copy data to the buffer, for multiple parts of data
+pub fn copy_to_user_parts(token: usize, dst: *mut u8, parts: &[&[u8]]) -> Option<()> {
+    let total_len: usize = parts.iter().map(|p| p.len()).sum();
+    let mut buffers = translated_byte_buffer_mut(token, dst as *const u8, total_len)?;
+
+    let mut part_idx = 0usize;
+    let mut part_off = 0usize;
+
+    for buffer in buffers.iter_mut() {
+        let mut buf_off = 0usize;
+
+        while buf_off < buffer.len() {
+            if part_idx >= parts.len() {
+                return None;
+            }
+
+            let part = parts[part_idx];
+            let remain_buf = buffer.len() - buf_off;
+            let remain_part = part.len() - part_off;
+            let n = min(remain_buf, remain_part);
+
+            buffer[buf_off..buf_off + n].copy_from_slice(&part[part_off..part_off + n]);
+
+            buf_off += n;
+            part_off += n;
+
+            if part_off == part.len() {
+                part_idx += 1;
+                part_off = 0;
+            }
+        }
+    }
+
+    if part_idx == parts.len() && part_off == 0 { Some(()) } else { None }
 }
 
 /// Translate&Copy a ptr[u8] array end with `\0` to a `String` Vec through page table
