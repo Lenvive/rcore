@@ -1,6 +1,6 @@
 //! File and filesystem-related syscalls
 use crate::fs::{ open_file, OpenFlags, Stat };
-use crate::mm::{ translated_byte_buffer_mut, translated_str, UserBuffer };
+use crate::mm::{ UserBuffer, UserBufferMut, translated_byte_buffer, translated_byte_buffer_mut, translated_str };
 use crate::task::{ current_task, current_user_token };
 
 pub fn sys_write(fd: usize, buf: *const u8, len: usize) -> isize {
@@ -18,7 +18,7 @@ pub fn sys_write(fd: usize, buf: *const u8, len: usize) -> isize {
         let file = file.clone();
         // release current task TCB manually to avoid multi-borrow
         drop(inner);
-        let Some(buffers) = translated_byte_buffer_mut(token, buf, len) else {
+        let Some(buffers) = translated_byte_buffer(token, buf, len) else {
             return -1;
         };
         file.write(UserBuffer::new(buffers)) as isize
@@ -46,7 +46,7 @@ pub fn sys_read(fd: usize, buf: *const u8, len: usize) -> isize {
         let Some(buffers) = translated_byte_buffer_mut(token, buf, len) else {
             return -1;
         };
-        file.read(UserBuffer::new(buffers)) as isize
+        file.read(UserBufferMut::new(buffers)) as isize
     } else {
         -1
     }

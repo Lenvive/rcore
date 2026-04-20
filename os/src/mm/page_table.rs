@@ -171,12 +171,12 @@ impl PageTable {
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
-enum UserBufferAccess {
+enum UserBufferMutAccess {
     Read,
     Write,
 }
 
-fn check_user_pte_access(pte: PageTableEntry, access: UserBufferAccess) -> bool {
+fn check_user_pte_access(pte: PageTableEntry, access: UserBufferMutAccess) -> bool {
     if !pte.is_valid() {
         return false;
     }
@@ -185,8 +185,8 @@ fn check_user_pte_access(pte: PageTableEntry, access: UserBufferAccess) -> bool 
         return false;
     }
     match access {
-        UserBufferAccess::Read => flags.contains(PTEFlags::R),
-        UserBufferAccess::Write => flags.contains(PTEFlags::W),
+        UserBufferMutAccess::Read => flags.contains(PTEFlags::R),
+        UserBufferMutAccess::Write => flags.contains(PTEFlags::W),
     }
 }
 
@@ -209,7 +209,7 @@ fn for_each_user_page_chunk<F>(
     page_table: &PageTable,
     start: usize,
     end: usize,
-    access: UserBufferAccess,
+    access: UserBufferMutAccess,
     mut f: F
 ) -> Option<()>
     where F: FnMut(&'static mut [u8]) -> Option<()>
@@ -240,7 +240,7 @@ fn translated_byte_buffer_inner(
     token: usize,
     ptr: usize,
     len: usize,
-    access: UserBufferAccess
+    access: UserBufferMutAccess
 ) -> Option<Vec<&'static mut [u8]>> {
     let (start, end) = validate_user_range(ptr, len)?;
     if start == end {
@@ -264,7 +264,7 @@ pub fn translated_byte_buffer(
     ptr: *const u8,
     len: usize
 ) -> Option<Vec<&'static [u8]>> {
-    translated_byte_buffer_inner(token, ptr as usize, len, UserBufferAccess::Read).map(|buffers| {
+    translated_byte_buffer_inner(token, ptr as usize, len, UserBufferMutAccess::Read).map(|buffers| {
         buffers
             .into_iter()
             .map(|s| &*s as &'static [u8])
@@ -278,7 +278,7 @@ pub fn translated_byte_buffer_mut(
     ptr: *const u8,
     len: usize
 ) -> Option<Vec<&'static mut [u8]>> {
-    translated_byte_buffer_inner(token, ptr as usize, len, UserBufferAccess::Write)
+    translated_byte_buffer_inner(token, ptr as usize, len, UserBufferMutAccess::Write)
 }
 
 /// Translate&Copy a ptr[u8] array end with `\0` to a `String` Vec through page table
@@ -300,7 +300,7 @@ pub fn translated_str(token: usize, ptr: *const u8) -> Option<String> {
         let start_va = VirtAddr::from(start);
         let mut vpn = start_va.floor();
         let pte = page_table.translate(vpn)?;
-        if !check_user_pte_access(pte, UserBufferAccess::Read) {
+        if !check_user_pte_access(pte, UserBufferMutAccess::Read) {
             return None;
         }
 
@@ -353,7 +353,7 @@ pub fn translated_refmut<T>(token: usize, ptr: *mut T) -> Option<&'static mut T>
     }
 
     let pte = page_table.translate(VirtAddr::from(start).floor())?;
-    if !check_user_pte_access(pte, UserBufferAccess::Write) {
+    if !check_user_pte_access(pte, UserBufferMutAccess::Write) {
         return None;
     }
 
@@ -362,13 +362,13 @@ pub fn translated_refmut<T>(token: usize, ptr: *mut T) -> Option<&'static mut T>
 }
 
 /// An abstraction over a buffer passed from user space to kernel space
-pub struct UserBuffer {
+pub struct UserBufferMut {
     /// A list of buffers
     pub buffers: Vec<&'static mut [u8]>,
 }
 
-impl UserBuffer {
-    /// Constuct UserBuffer
+impl UserBufferMut {
+    /// Constuct UserBufferMut
     pub fn new(buffers: Vec<&'static mut [u8]>) -> Self {
         Self { buffers }
     }
@@ -382,8 +382,66 @@ impl UserBuffer {
     }
 }
 
-impl IntoIterator for UserBuffer {
+impl IntoIterator for UserBufferMut {
     type Item = *mut u8;
+    type IntoIter = UserBufferMutIterator;
+    fn into_iter(self) -> Self::IntoIter {
+        UserBufferMutIterator {
+            buffers: self.buffers,
+            current_buffer: 0,
+            current_idx: 0,
+        }
+    }
+}
+
+/// An iterator over a UserBufferMut
+pub struct UserBufferMutIterator {
+    buffers: Vec<&'static mut [u8]>,
+    current_buffer: usize,
+    current_idx: usize,
+}
+
+impl Iterator for UserBufferMutIterator {
+    type Item = *mut u8;
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.current_buffer >= self.buffers.len() {
+            None
+        } else {
+            let r = &mut self.buffers[self.current_buffer][self.current_idx] as *mut _;
+            if self.current_idx + 1 == self.buffers[self.current_buffer].len() {
+                self.current_idx = 0;
+                self.current_buffer += 1;
+            } else {
+                self.current_idx += 1;
+            }
+            Some(r)
+        }
+    }
+}
+
+/// An abstraction over a buffer passed from user space to kernel space for read access
+pub struct UserBuffer {
+    /// A list of buffers
+    pub buffers: Vec<&'static [u8]>,
+}
+
+impl UserBuffer {
+    /// Constuct UserBuffer
+    pub fn new(buffers: Vec<&'static [u8]>) -> Self {
+        Self { buffers }
+    }
+    /// Get the length of the buffer
+    pub fn len(&self) -> usize {
+        let mut total: usize = 0;
+        for b in self.buffers.iter() {
+            total += b.len();
+        }
+        total
+    }
+}
+
+impl IntoIterator for UserBuffer {
+    type Item = *const u8;
     type IntoIter = UserBufferIterator;
     fn into_iter(self) -> Self::IntoIter {
         UserBufferIterator {
@@ -396,18 +454,18 @@ impl IntoIterator for UserBuffer {
 
 /// An iterator over a UserBuffer
 pub struct UserBufferIterator {
-    buffers: Vec<&'static mut [u8]>,
+    buffers: Vec<&'static [u8]>,
     current_buffer: usize,
     current_idx: usize,
 }
 
 impl Iterator for UserBufferIterator {
-    type Item = *mut u8;
+    type Item = *const u8;
     fn next(&mut self) -> Option<Self::Item> {
         if self.current_buffer >= self.buffers.len() {
             None
         } else {
-            let r = &mut self.buffers[self.current_buffer][self.current_idx] as *mut _;
+            let r = &self.buffers[self.current_buffer][self.current_idx] as *const _;
             if self.current_idx + 1 == self.buffers[self.current_buffer].len() {
                 self.current_idx = 0;
                 self.current_buffer += 1;

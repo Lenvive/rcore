@@ -3,7 +3,7 @@
 mod inode;
 mod stdio;
 
-use crate::mm::UserBuffer;
+use crate::mm::{UserBuffer, UserBufferMut};
 
 /// trait File for all file types
 pub trait File: Send + Sync {
@@ -12,7 +12,7 @@ pub trait File: Send + Sync {
     /// the file writable?
     fn writable(&self) -> bool;
     /// read from the file to buf, return the number of bytes read
-    fn read(&self, buf: UserBuffer) -> usize;
+    fn read(&self, buf: UserBufferMut) -> usize;
     /// write to the file from buf, return the number of bytes written
     fn write(&self, buf: UserBuffer) -> usize;
 }
