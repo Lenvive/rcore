@@ -1,5 +1,4 @@
 use super::{BlockDevice, BLOCK_SZ};
-use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use lazy_static::*;
 use spin::Mutex;
@@ -77,15 +76,72 @@ impl Drop for BlockCache {
 /// Use a block cache of 16 blocks
 const BLOCK_CACHE_SIZE: usize = 16;
 
+struct CacheSlot {
+    block_id: usize,
+    cache: Option<Arc<Mutex<BlockCache>>>,
+    valid: bool,
+    referenced: bool,
+}
+
+impl CacheSlot {
+    fn empty() -> Self {
+        Self {
+            block_id: 0,
+            cache: None,
+            valid: false,
+            referenced: false,
+        }
+    }
+}
+
 pub struct BlockCacheManager {
-    queue: VecDeque<(usize, Arc<Mutex<BlockCache>>)>,
+    slots: [CacheSlot; BLOCK_CACHE_SIZE],
+    clock_hand: usize,
 }
 
 impl BlockCacheManager {
     pub fn new() -> Self {
         Self {
-            queue: VecDeque::new(),
+            slots: core::array::from_fn(|_| CacheSlot::empty()),
+            clock_hand: 0,
         }
+    }
+
+    fn advance_clock(&mut self) {
+        self.clock_hand = (self.clock_hand + 1) % BLOCK_CACHE_SIZE;
+    }
+
+    fn find_slot_by_block_id(&self, block_id: usize) -> Option<usize> {
+        self.slots
+            .iter()
+            .position(|slot| slot.valid && slot.block_id == block_id)
+    }
+
+    fn find_invalid_slot(&self) -> Option<usize> {
+        self.slots.iter().position(|slot| !slot.valid)
+    }
+
+    fn choose_victim_by_clock(&mut self) -> Option<usize> {
+        let mut scanned = 0usize;
+        while scanned < BLOCK_CACHE_SIZE * 2 {
+            let idx = self.clock_hand;
+            let slot = &mut self.slots[idx];
+            if slot.valid {
+                if let Some(cache) = slot.cache.as_ref() {
+                    if Arc::strong_count(cache) == 1 {
+                        if slot.referenced {
+                            slot.referenced = false;
+                        } else {
+                            self.advance_clock();
+                            return Some(idx);
+                        }
+                    }
+                }
+            }
+            self.advance_clock();
+            scanned += 1;
+        }
+        None
     }
 
     pub fn get_block_cache(
@@ -93,37 +149,40 @@ impl BlockCacheManager {
         block_id: usize,
         block_device: Arc<dyn BlockDevice>,
     ) -> Arc<Mutex<BlockCache>> {
-        if let Some(pair) = self.queue.iter().find(|pair| pair.0 == block_id) {
-            Arc::clone(&pair.1)
+        if let Some(idx) = self.find_slot_by_block_id(block_id) {
+            let slot = &mut self.slots[idx];
+            slot.referenced = true;
+            Arc::clone(slot.cache.as_ref().unwrap())
         } else {
-            // substitute
-            if self.queue.len() == BLOCK_CACHE_SIZE {
-                // from front to tail
-                if let Some((idx, _)) = self
-                    .queue
-                    .iter()
-                    .enumerate()
-                    .find(|(_, pair)| Arc::strong_count(&pair.1) == 1)
-                {
-                    self.queue.drain(idx..=idx);
-                } else {
-                    panic!("Run out of BlockCache!");
-                }
-            }
-            // load block into mem and push back
+            let idx = if let Some(idx) = self.find_invalid_slot() {
+                idx
+            } else if let Some(idx) = self.choose_victim_by_clock() {
+                idx
+            } else {
+                panic!("Run out of BlockCache!");
+            };
+
             let block_cache = Arc::new(Mutex::new(BlockCache::new(
                 block_id,
                 Arc::clone(&block_device),
             )));
-            self.queue.push_back((block_id, Arc::clone(&block_cache)));
+            self.slots[idx] = CacheSlot {
+                block_id,
+                cache: Some(Arc::clone(&block_cache)),
+                valid: true,
+                referenced: true,
+            };
+            self.clock_hand = (idx + 1) % BLOCK_CACHE_SIZE;
             block_cache
         }
     }
 
     /// Unuse the block cache of the given block id, so that it can be substituted if necessary.
     pub fn unuse_block_cache(&mut self, block_id: usize) {
-        if let Some(pos) = self.queue.iter().position(|pair| pair.0 == block_id) {
-            self.queue.remove(pos);
+        if let Some(idx) = self.find_slot_by_block_id(block_id) {
+            self.slots[idx].valid = false;
+            self.slots[idx].referenced = false;
+            self.slots[idx].cache = None;
         }
     }
 }
@@ -149,7 +208,11 @@ pub fn unuse_block_cache(block_id: usize) {
 /// Sync all block cache to block device
 pub fn block_cache_sync_all() {
     let manager = BLOCK_CACHE_MANAGER.lock();
-    for (_, cache) in manager.queue.iter() {
-        cache.lock().sync();
+    for slot in manager.slots.iter() {
+        if slot.valid {
+            if let Some(cache) = slot.cache.as_ref() {
+                cache.lock().sync();
+            }
+        }
     }
 }

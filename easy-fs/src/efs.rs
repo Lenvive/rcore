@@ -136,13 +136,7 @@ impl EasyFileSystem {
     }
     /// Deallocate a data block
     pub fn dealloc_data(&mut self, block_id: u32) {
-        get_block_cache(block_id as usize, Arc::clone(&self.block_device))
-            .lock()
-            .modify(0, |data_block: &mut DataBlock| {
-                data_block.iter_mut().for_each(|p| {
-                    *p = 0;
-                })
-            });
+        unuse_block_cache(block_id as usize);
         self.data_bitmap.dealloc(
             &self.block_device,
             (block_id - self.data_area_start_block) as usize,
@@ -152,7 +146,7 @@ impl EasyFileSystem {
     /// # Safe
     /// The caller must ensure that the inode is not used anymore, and all its data blocks have been deallocated.
     pub fn dealloc_inode(&mut self, inode_id: u32) {
-        unuse_block_cache(self.get_disk_inode_pos(inode_id).0 as usize);
+        unuse_block_cache(inode_id as usize);
         self.inode_bitmap.dealloc(&self.block_device, inode_id as usize);
     }
 }
